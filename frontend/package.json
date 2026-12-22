@@ -1,0 +1,1 @@
+{"name":"zh-news","private":true,"scripts":{"build":"esbuild app.jsx --bundle --minify --outfile=dist/app.js"},"dependencies":{"react":"19.2.4","react-dom":"19.2.4"},"devDependencies":{"esbuild":"0.25.12"}}
