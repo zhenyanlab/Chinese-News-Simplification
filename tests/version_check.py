@@ -7,6 +7,22 @@ from backend.process_format import ROOT,sha
 from playwright.sync_api import sync_playwright,expect
 import httpx
 
+def check_calibration(pg,calibration):
+    area=pg.locator('.rp-calibration')
+    if not calibration:
+        expect(area).to_have_count(0)
+        return
+    before,after=calibration['held_base'],calibration['held_new']
+    expect(area).to_contain_text(f"漏判错误 {before['missed']} → {after['missed']} 句")
+    expect(pg.locator('.rp-G .rp-label').first).to_contain_text('语义校准')
+    expect(area.locator('div.rp-missed')).to_have_count(after['missed'])
+    area.locator('summary').click()
+    expect(area.locator('.rp-pair')).to_have_count(after['pairs'])
+    for node,item in zip(area.locator('.rp-pair').all(),calibration['cases'],strict=True):
+        for key in ('original','good','bad'):expect(node).to_contain_text(item[key])
+        assert node.locator('strong').all_text_contents()==[str(v) for pair in zip(item['held_base'],item['held_new']) for v in pair]
+    area.locator('summary').click()
+
 def check(db,url):
     assert db.db.endswith('_test')
     with db.connect() as c,c.cursor() as q:
@@ -75,9 +91,14 @@ def check(db,url):
         cfg['models']['grpo']['replacement_bonus']=.24
         cfg['models']['sft']['data_sha']=cfg['data_sha']
         cfg['models']['grpo'].update(train=100,focus=dict(baseline=102,unique=67,classic=20))
+        cfg['models']['grpo']['calibration']=dict(
+            dev_new=dict(pairs=1),held_base=dict(missed=1,rejected=0,correct=0,pairs=1),
+            held_new=dict(missed=0,rejected=0,correct=1,pairs=1),
+            cases=[dict(tag='平均',original='每天平均有五人。',good='平均一天有五人。',bad='每天都有五人。',held_base=[4,3],held_new=[4,2])])
         cfg['replacement_audit']=dict(results=[dict(swaps=i,changed=i,failed=0,copies=0) for i in (0,1)])
         for g in six:g['rows'][-1]['replacements']=[]
         six[0]['rows'][-1]['replacements']=[['尚未','还没有']]
+        cfg['rubric']={r['code']+str(g['id']):dict(r['review'],fact='核对事实',targets=['尚未'],hits=[],added=[]) for g in six for r in g['rows'][1:]}
         d3,n=publish(db,101,cfg,pairs,six,expected=2)
         assert n==3
         pg.reload()
@@ -85,6 +106,12 @@ def check(db,url):
         expect(pg.locator('.rp-G .rp-label').first).to_contain_text('SFT + GRPO')
         expect(pg.locator('.rp-replacement')).to_contain_text('有效替换 0 → 1 处')
         expect(pg.locator('.rp-corpus')).to_contain_text('覆盖 67 个不同难词')
+        check_calibration(pg,cfg['models']['grpo']['calibration'])
+        expect(pg.locator('.rp-targets')).to_have_count(180)
+        pg.get_by_role('button',name='查看原评分').click()
+        expect(pg.locator('.rp-targets')).to_have_count(0)
+        pg.get_by_role('button',name='返回事实与简化评分').click()
+        expect(pg.locator('.rp-targets').first).to_contain_text('核对事实')
         expect(pg.locator('.rp-swaps').first).to_contain_text('尚未 → 还没有')
         pg.fill('input[type=search]','G28')
         pg.locator('.rp-only').click()
@@ -97,6 +124,7 @@ def check(db,url):
         pg.get_by_role('button',name='重置').click()
         expect(pg.locator('.rp-content')).to_have_count(180)
         expect(pg.locator('.rp-replacement,.rp-swaps')).to_have_count(0)
+        check_calibration(pg,None)
         with db.connect() as c,c.cursor() as q:
             assert [x['digest'] for x in catalog(q)]==[second,d3]
         b.close()
@@ -114,6 +142,18 @@ def live(db,url):
         expect(sel).to_have_value('100')
         for number,(_,groups) in snap.items():
             sel.select_option(number)
+            rubric=snap[number][0].get('rubric')
+            if rubric:
+                expect(pg.locator('.rp-targets')).to_have_count(180)
+                expect(pg.locator('.rp-A .rp-targets')).to_have_count(0)
+                for g in groups:
+                    for r in g['rows'][1:]:
+                        key=r['code']+str(g['id'])
+                        node=pg.locator(f'article[data-id="{g["id"]}"] .rp-{r["code"]}')
+                        expect(node.locator('.rp-targets')).to_contain_text(rubric[key]['fact'])
+                assert pg.locator('.rp-total').all_text_contents()==[f"综合 {rubric[r['code']+str(g['id'])]['total']:.1f} 分" for g in groups for r in g['rows'][1:] if not rubric[r['code']+str(g['id'])]['failed']]
+                pg.get_by_role('button',name='查看原评分').click()
+                expect(pg.locator('.rp-targets')).to_have_count(0)
             rows=[r for g in groups for r in g['rows']]
             expect(pg.locator('.rp-content')).to_have_count(len(rows))
             if 'grpo' in snap[number][0]['models']:
@@ -126,6 +166,8 @@ def live(db,url):
             for w in [320,390,720,1080]:
                 pg.set_viewport_size(dict(width=w,height=960))
                 assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            calibration=snap[number][0]['models'].get('grpo',{}).get('calibration')
+            check_calibration(pg,calibration)
             audit=snap[number][0].get('replacement_audit')
             if not audit:
                 expect(pg.locator('.rp-replacement,.rp-swaps')).to_have_count(0)
@@ -148,6 +190,12 @@ def live(db,url):
             expect(pg.locator('article')).to_have_count(1)
             expect(pg.locator('.rp-G .rp-label')).to_contain_text('难词替换奖励')
             expect(pg.locator('.rp-swaps')).to_be_visible()
+            if rubric:
+                expect(pg.locator('.rp-targets')).to_have_count(5)
+                expect(pg.get_by_role('button',name='查看原评分')).to_be_visible()
+            if calibration:
+                check_calibration(pg,calibration)
+                pg.screenshot(path=str(ROOT/f'tmp/pdfs/calibration-{number}.png'))
             pg.locator('article').screenshot(path=str(ROOT/f'tmp/pdfs/grpo-{number}.png'))
             pg.get_by_role('button',name='重置').click()
         if '101' in snap and 'grpo' in snap['101'][0]['models']:

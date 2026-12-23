@@ -1,4 +1,4 @@
-"""验证实验 101、102 或 103 的线上记录、100 对照完整性与每个训练组的奖励。"""
+"""验证实验 101 至 104 的线上记录、100 对照完整性与每个训练组的奖励。"""
 from backend.publish_grpo import prepare
 from backend.experiments import load
 from backend.grpo_reward import Store,sha,reward,ROOT
@@ -26,11 +26,23 @@ def audit(db,version=101):
         assert a['rows'][-1]=={k:v for k,v in row.items() if k not in ('review','replacements')}
         a['rows'][-1]['review']=row['review']
         assert ('total' in row['review'] and (row['review']['total'] is None)==row['review']['failed'])
-    if version in (102,103):
+    if version in (102,103,104):
         attach_pairs(db,groups,cfg,versions,lib)
         assert cfg['replacement_audit']==published_cfg['replacement_audit'] and groups==published
         print('replacements',cfg['replacement_audit']['results'])
-    if version==103:
+    if version==104:
+        from backend.precision import rubric
+        assert rubric(groups,lib)==published_cfg['rubric'] and len(published_cfg['rubric'])==180
+        assert meta['calibration']==published_cfg['models']['grpo']['calibration']
+        assert len(meta['calibration']['cases'])==24
+        assert records['calibration',0]=={k:v for k,v in meta['calibration'].items() if k!='cases'}
+        with db.connect() as c,c.cursor() as q:
+            old=load(q,versions[103]['digest'])[0]['models']['grpo']
+            assert old['run']!=meta['run'] and old['reward_sha']!=meta['reward_sha']
+            q.execute("SELECT payload FROM grpo_record WHERE run_id=%s AND stage='before' AND batch_id=-1",(old['run'],))
+            assert records['before',-1]['rows']==json.loads(q.fetchone()[0])['rows']
+        print('PASS semantic calibration and identical initial answers')
+    if version in (103,104):
         with db.connect() as c,c.cursor() as q:
             q.execute("SELECT payload FROM experiment_item WHERE run_sha=%s AND kind='sample' ORDER BY seq",(versions[version]['digest'],))
             assert [json.loads(v) for v, in q.fetchall()]==pairs
@@ -43,12 +55,12 @@ def audit(db,version=101):
             x,y=pairs[entry['i']],entry['text'] if entry['complete'] else ''
             assert entry['ids']
             base=reward(x,y,judge,lib)
-            if version in (102,103):
+            if version in (102,103,104):
                 swaps,bonus=extra(x,y,judge,judge['alignment'],lib)
                 assert judge['swaps']==swaps and judge['bonus']==bonus and judge['base']==base
                 assert round(base+bonus,6)==value
             else:assert base==value
-        if version in (102,103):
+        if version in (102,103,104):
             bonuses=[j['bonus'] for _,j in b['scores']]
             if stage=='train':
                 awarded+=sum(v>0 for v in bonuses)
@@ -69,7 +81,7 @@ def audit(db,version=101):
         else:
             scores=meta['initial' if stage=='before' else 'final']
             assert scores['failed']==sum(v<0 for v in r) and abs(scores['mean']-st.mean(r))<1e-6
-    if version in (102,103):print('awarded',awarded,'differentiated groups',distinct,'changed top set',retopped)
+    if version in (102,103,104):print('awarded',awarded,'differentiated groups',distinct,'changed top set',retopped)
     print('PASS rewards 400 training + 40 validation, active',active,meta['initial'],meta['final'])
     for selection in (published,published[16:30]):
         for k in (3,4,5):
@@ -81,4 +93,4 @@ def audit(db,version=101):
                   'length',round(st.mean(len(norm(text(r))) for r in rs),2))
     print('PASS source',versions[100]['digest'],'published',versions[version]['digest'])
 
-if __name__=='__main__':audit(Store(),103 if '--focus' in sys.argv else 102 if '--align' in sys.argv else 101)
+if __name__=='__main__':audit(Store(),104 if '--semantic' in sys.argv else 103 if '--focus' in sys.argv else 102 if '--align' in sys.argv else 101)

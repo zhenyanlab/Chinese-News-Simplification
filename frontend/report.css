@@ -76,3 +76,13 @@ main.rp{max-width:1080px;padding:22px 18px 80px;color:#1b3340}
 .rp-replacement small{display:block;color:#455e68;font-size:14px}
 .rp-swaps{margin-top:6px}
 .rp-failed .rp-swaps{color:#91352b}
+.rp-calibration{border-block:1px solid #bddcd4;padding:12px 0;margin:10px 0}
+.rp-calibration .rp-missed{color:#9b3627;font-weight:600}
+.rp-calibration details{margin-top:6px}
+.rp-calibration summary{cursor:pointer}
+.rp-calibration .rp-pair{background:#fff;border-radius:5px;margin:8px 0;padding:8px 12px;color:#203739}
+.rp-calibration .rp-pair span{font-size:14px;color:#506668}
+.rp-mode,.rp-targets{font-size:14px;color:#385467;line-height:1.65;margin:8px 0;overflow-wrap:anywhere}
+.rp-mode button{font:inherit;border:1px solid #9dbbb3;border-radius:6px;background:white;color:#145b4f;margin:0 8px;padding:3px 9px;cursor:pointer}
+.rp-mode b{color:#173c38;font-size:16px}
+.rp-targets{border-left:2px solid #a2cabe;padding-left:10px}

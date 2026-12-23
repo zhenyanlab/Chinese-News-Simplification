@@ -9,10 +9,11 @@ def stored_meta(v):
     return round(v,10) if type(v)==float else v
 
 from .replace_reward import BONUS,augmented,preflight
+from .calibration import benchmark,calibrated
 
 def grpo_source(db,version):
     vs,cfg,groups,pairs=source(db)
-    if version==103:
+    if version in (103,104):
         from .focus import read_focus
         pairs=read_focus(db,pairs,primary(db))
         cfg['data_sha']=sha(pairs)
@@ -21,19 +22,20 @@ def grpo_source(db,version):
 def training_job(cfg,pairs,version):
     job=dict(parent=cfg['models']['sft'],pairs=pairs,signature=cfg['test_prompt_sha'])
     if version==101:return job,sha([job,SYSTEM['grpo'],'grpo-pilot'])
-    if version not in (102,103):raise ValueError('未知训练方案')
+    if version not in (102,103,104):raise ValueError('未知训练方案')
     job['version']=version
-    if version==103:job['training_sha']=sha(pairs)
-    return job,sha([job,SYSTEM['grpo'],SYSTEM['lex_align'],BONUS,'alignment-v1'])
+    if version in (103,104):job['training_sha']=sha(pairs)
+    stage='grpo_semantic' if version==104 else 'grpo'
+    return job,sha([job,SYSTEM[stage],SYSTEM['lex_align'],BONUS,'alignment-v1'])
 
 def main(db,ask,version=101):
     vs,cfg,_,pairs=grpo_source(db,version)
-    if version in (102,103) and version in vs:raise ValueError(f'{version} 已发布，拒绝覆盖')
+    if version in (102,103,104) and version in vs:raise ValueError(f'{version} 已发布，拒绝覆盖')
     lib=primary(db)
     from .report_metrics import tokenizer
     tokenizer()
     job,ident=training_job(cfg,pairs,version)
-    scorer=augmented if version in (102,103) else score
+    scorer=augmented if version in (102,103,104) else score
     with db.connect() as c,c.cursor() as q:
         q.execute("""CREATE TABLE IF NOT EXISTS grpo_record (
          run_id CHAR(64), stage VARCHAR(16), batch_id INT, payload JSON NOT NULL,
@@ -49,9 +51,14 @@ def main(db,ask,version=101):
             if result is not None and value!=result:raise ValueError('已记录的样本不同')
             c.commit()
             return value
+    if version==104:
+        verified=benchmark(db,ask)
+        record('calibration',0,verified)
+        ask=calibrated(ask)
+        print('semantic holdout',verified['held_new'],flush=True)
     if record('test',0):print('already complete',ident);return
     if version==101 and (vs[101]['digest']!=vs[100]['digest'] or vs[101]['generation']!=1):raise ValueError('101 已变更')
-    if version in (102,103) and not record('lex_check',0):record('lex_check',0,preflight(ask,lib))
+    if version in (102,103,104) and not record('lex_check',0):record('lex_check',0,preflight(ask,lib))
     if not record('preflight',0):record('preflight',0,[list(v) for v in calibrate(pairs,ask,lib)])
     print('run',ident,flush=True)
     with subprocess.Popen([str(ROOT/'.qlora/Scripts/python.exe'),'-u','-X','utf8','-m','backend.grpo_gpu'],
@@ -86,5 +93,5 @@ def main(db,ask,version=101):
 if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser()
-    parser.add_argument('--version',type=int,choices=(101,102,103),default=101)
+    parser.add_argument('--version',type=int,choices=(101,102,103,104),default=101)
     main(Store(),client(sys.stdin.readline().strip()),parser.parse_args().version)

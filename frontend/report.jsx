@@ -14,21 +14,46 @@ function readParams(){
  const p=new URLSearchParams(window.location.search)
  return {version:p.get('version')||'',title:p.get('title')||'',q:p.get('q')||'',failed:p.get('failed')==='1'?'1':''}
 }
-function Line({row,n,controlled,focus}){
+function Line({row,n,controlled,focus,calibration}){
  const {code,parts,metrics:m,review:v}=row
  return <div className={'rp-line rp-'+code+(v?.failed?' rp-failed':'')}>
   <div className="rp-label"><b className="rp-code">{code}{n}</b>
-   <div>{labels[code][0]}{labels[code][1]&&<small>{controlled&&code==='E'?'继续 SFT · 优选答案':controlled&&code==='F'?'SFT + DPO · 同源偏好对':code==='G'&&row.replacements?'SFT + GRPO · 难词替换奖励'+(focus?' · 专项语料':''):labels[code][1]}</small>}</div>
+   <div>{labels[code][0]}{labels[code][1]&&<small>{controlled&&code==='E'?'继续 SFT · 优选答案':controlled&&code==='F'?'SFT + DPO · 同源偏好对':code==='G'&&row.replacements?'SFT + GRPO · 难词替换奖励'+(focus?' · 专项语料':'')+(calibration?' · 语义校准':''):labels[code][1]}</small>}</div>
    {m&&<div className="rp-result">
     {v?.failed?<strong className="rp-bad">不合格</strong>:v&&<strong className="rp-total">综合 {v.total.toFixed(1)} 分</strong>}
-    <strong className="rp-score">用词 {m.coverage.toFixed(1)} 分</strong>
+    <strong className="rp-score">{v?.targets?'词库覆盖':'用词'} {m.coverage.toFixed(1)}{v?.targets?'%':' 分'}</strong>
    </div>}
   </div>
   <div className="rp-content">{parts.map(([text,out],i)=>out?<mark key={i}>{text}</mark>:text)}</div>
   {v?.why&&<div className="rp-reason"><b>{v.failed?'语义错误':'语义提示'}</b>{v.why}</div>}
   {code==='G'&&row.replacements&&<div className="rp-swaps">{v?.failed?'语义不合格，替换不计入':row.replacements.length?'已核实的替换　'+row.replacements.map(([a,b])=>a+' → '+b).join('　·　'):m.difference===0?'原文字词未变':'未核实到有效替换'}</div>}
   {m&&<div className="rp-metric">与原文差异 {m.difference.toFixed(1)}%　·　小学词 {m.inside}/{m.total}　·　词库外 {m.outside.toFixed(1)}%</div>}
+  {v?.targets&&<div className="rp-targets">
+   <div>事实核对　{v.fact}</div>
+   <div>{v.failed?'语义不合格，目标改写不计分':<>通俗表达 {v.hits.length}/{v.targets.length}　{v.hits.map(([s,t])=>s+' → '+t).join('、')||'未命中'}　{v.unchanged?'原文字词未变':''}</>}
+   {v.added.length>0&&<>　新增词库外词　{v.added.join('、')}</>}</div>
+   </div>}
   {v&&<div className="rp-subscore">忠实度 {v.faith}/4　·　词汇简单度 {v.vocab.toFixed(1)}/100　·　自然度 {v.natural}/4　·　简洁度 {v.brief}/4</div>}
+ </div>
+}
+function Calibration({report}){
+ const {held_base:before,held_new:after,cases,dev_new:dev}=report
+ const misses=cases.filter(r=>r.held_new[1]>2)
+ return <div className="rp-calibration">
+  <b>训练评分器独立检查 · {after.pairs} 组正反例</b>
+  <div>漏判错误 {before.missed} → {after.missed} 句　·　误拒正确改写 {before.rejected} → {after.rejected} 句　·　两句都判对 {before.correct} → {after.correct} 组</div>
+  <small>用另外 {dev.pairs} 组示例校准 DeepSeek Flash 的训练评分。下方展示评分器的判断，网页模型测试仍用原评分标准。</small>
+  {misses.map((r,i)=><div key={i} className="rp-missed">仍漏判 · {r.tag}　{r.original} → {r.bad}</div>)}
+  <details><summary>查看 {cases.length} 组原句、正例和反例</summary>
+    <small>忠实度满分 4 分，3 分及以上通过。红色表示评分器判断有误。</small>
+    {cases.map((r,i)=><div key={i} className="rp-pair">
+      <b>{i+1} · {r.tag}　{r.original}</b>
+      {[r.good,r.bad].map((s,k)=><div key={k}>
+        {k?'反例':'正例'}　{s}　<span>忠实度 </span>
+        <strong className={(r.held_base[k]>2)!==(k===0)?'rp-missed':''}>{r.held_base[k]}</strong> → <strong className={(r.held_new[k]>2)!==(k===0)?'rp-missed':''}>{r.held_new[k]}</strong>
+      </div>)}
+    </div>)}
+  </details>
  </div>
 }
 function Appendix({items,hasDpo}){
@@ -63,7 +88,13 @@ export function Report(){
      setCopying(false);update({version:number})
    }catch{setNotice('连接失败，请刷新后核对版本。')}finally{setSaving(false)}
  }
- const data=loaded&&(!version||version===loaded.version)?loaded:null
+ const [classic,setClassic]=useState(false)
+ const original=loaded&&(!version||version===loaded.version)?loaded:null
+ const rubric=original?.config?.rubric
+ const precise=!!rubric&&!classic
+ const data=useMemo(()=>!precise?original:{...original,groups:original.groups.map(g=>({...g,
+   rows:g.rows.map(r=>r.code==='A'?r:{...r,review:rubric[r.code+g.id]})
+ }))},[original,precise,rubric])
  const [error,setError]=useState(false),[tick,retry]=useState(0)
  function update(change){
    const next={...params,version:version||loaded?.version||'',...change}
@@ -93,7 +124,7 @@ export function Report(){
  const ready=!error&&!!data
  const titles=useMemo(()=>[...new Set(data?.groups.map(g=>g.title))],[data])
  const grpo=data?.config?.models?.grpo
- const focus=grpo?.focus
+ const focus=grpo?.focus,calibration=grpo?.calibration
  const [prior,current]=data?.config?.replacement_audit?.results||[]
  const reviews=data?.groups.flatMap(g=>g.rows.map(r=>r.review).filter(Boolean))||[]
  const hits=useMemo(()=>{
@@ -127,15 +158,21 @@ export function Report(){
      {grpo&&<div className="rp-note">G 在本页 E 权重上追加一轮 GRPO。每句采样 {grpo.group} 个答案，组内比较奖励，共更新 {grpo.updates} 次，学习率 {grpo.lr}，KL 系数 {grpo.beta}。训练奖励参考 DeepSeek Flash 的事实和可读性评判、词库外词数及冗余长度。G 权重 {grpo.adapter_sha.slice(0,12)}。G 比 E、F 多一轮训练。</div>}
     </details>}
    <div className="rp-note"><mark>黄色</mark> 表示小学词库外的词，包含初中词和未收录词。</div>
+   {rubric&&<div className="rp-mode"><b>{precise?'事实与简化评分':'原评分'}</b>
+     <button type="button" onClick={()=>setClassic(!classic)}>{precise?'查看原评分':'返回事实与简化评分'}</button>
+     {precise&&<div>先核对原意，再检查目标词是否换成通俗说法。词库覆盖率仅作参考，原文不打分。</div>}
+   </div>}
    {reviews.length>0&&<div className="rp-note rp-overview">DeepSeek Flash 初评，Codex 复核语义。共 {reviews.length} 条改写，<b>{reviews.filter(v=>v.failed).length} 条不合格</b>。语义错误时不计综合分。</div>}
    {grpo&&<div className="rp-note rp-compare">36 句中不合格的条数　{['E','F','G'].map((code,i)=><span key={code}>{['E · SFT','F · SFT + DPO','G · SFT + GRPO'][i]} <b>{data.groups.filter(g=>g.rows.some(r=>r.code===code&&r.review?.failed)).length}</b>　</span>)}</div>}
    {prior&&current&&<div className="rp-replacement">
     <b>G 组对比　版本 {focus?.baseline??101} → 本次实验</b>
-    {focus&&<div className="rp-corpus">本次只更换 G 组训练语料。{grpo.train-focus.classic} 句模拟短讯、{focus.classic} 句仿古练习，覆盖 {focus.unique} 个不同难词。验证集、测试集和奖励公式不变。</div>}
+    {focus&&<div className="rp-corpus">{calibration?'本次只校准 G 组训练用的语义评分器。沿用上一版语料，含':'本次只更换 G 组训练语料。'}{grpo.train-focus.classic} 句模拟短讯、{focus.classic} 句仿古练习，覆盖 {focus.unique} 个不同难词。验证集、测试集和奖励公式不变。</div>}
+    {calibration&&<Calibration report={calibration}/>}
+    {calibration&&<b>模型输出测试 · {data.groups.length} 句</b>}
     <div>有效替换 {prior.swaps} → {current.swaps} 处　·　有替换的句子 {prior.changed} → {current.changed} 句　·　原文字词未变 {prior.copies} → {current.copies} 句　·　语义不合格 {prior.failed} → {current.failed} 句</div>
     <small>同一批 {data.groups.length} 句经 DeepSeek Flash 对齐、Codex 复核。每句同一难词只计一次，语义不合格不计替换。训练时替换奖励最高加 {grpo.replacement_bonus}，不计入网页综合分。</small>
    </div>}
-   <details><summary>评分说明</summary><div className="rp-note">A 为原文，不打分。{reviews.length>0&&<>忠实度 4 为忠实，3 为细节偏差，0–2 为关键遗漏、事实改变、串句或无关，判为不合格。综合分由忠实度 45%、词汇简单度 25%、自然度 20%、简洁度 10% 加权，各项先换算成百分制。词汇简单度用 1 减去改写中词库外词数与原句词数的比值，乘 100，最低 0 分，原句不足 6 词按 6 词算。加入简单词不能提高这项分数。模型评审可能误判。</>}各模型的用词分为小学词库覆盖率，满分 100。词库含 11,677 个词，来源为《义务教育常用词表（草案）》一至三级。原文差异度按忽略标点、空格后的字符编辑距离除以较长句的长度计算。古诗、专名可能分词不准，用词分不能衡量原意是否保留。</div></details>
+   <details><summary>评分说明</summary><div className="rp-note">A 为原文，不打分。{reviews.length>0&&<>忠实度 4 为忠实，3 为细节偏差，0–2 为关键遗漏、事实改变、串句或无关，判为不合格。综合分由忠实度 45%、词汇简单度 25%、自然度 20%、简洁度 10% 加权，各项先换算成百分制。词汇基础分用 1 减去改写中词库外词数与原句词数的比值，乘 100，最低 0 分，原句不足 6 词按 6 词算。{precise?'词汇简单度取基础分和通俗表达命中率的平均值。每句预设目标及等价说法，同一目标只计一次，未收录的同义表达可能漏计。通俗表达与 G 组严格按词库核实的替换分开统计。新增词库外词按原句和改写的分词差额列出，可能含专名。':'词汇简单度等于基础分。'}加入简单词不能提高这项分数。模型评审可能误判。</>}小学词库覆盖率按改写中的词次计算。词库含 11,677 个词，来源为《义务教育常用词表（草案）》一至三级。原文差异度按忽略标点、空格后的字符编辑距离除以较长句的长度计算。古诗、专名可能分词不准，用词分不能衡量原意是否保留。</div></details>
   </div>
   <nav className="rp-filters" aria-label="筛选报告">
    <select aria-label="选择篇目" value={title} onChange={e=>update({title:e.target.value})}>
@@ -151,7 +188,7 @@ export function Report(){
     {!hits.length&&<div className="rp-card rp-empty">未找到匹配的句子。请更换关键词或重置筛选。</div>}
     {hits.map(g=><article key={g.id} className="rp-card" data-id={g.id}>
       <h2>{g.title}{g.author?' · '+g.author:''}<small>第 {g.line} / {g.count} 句　·　总序号 {two(g.id)}</small></h2>
-      {g.rows.map(row=><Line key={row.code} n={g.id} row={row} focus={focus} controlled={!!data.config}/>)}
+      {g.rows.map(row=><Line key={row.code} n={g.id} row={row} focus={focus} calibration={calibration} controlled={!!data.config}/>)}
     </article>)}
     <Appendix items={data.appendix} hasDpo={!data.config&&data.groups[0].rows.some(r=>r.code==='F')}/>
    </>}

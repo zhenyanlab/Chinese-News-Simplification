@@ -1,5 +1,30 @@
 # 中文简化 · 实验版本
 
+## 实验 104 · 语义评分校准与逐句复核
+
+[104 逐句报告](http://127.0.0.1:8785/report?version=104) · [103 对照](http://127.0.0.1:8785/report?version=103)（需先启动服务）
+
+- **模型分工**　A 是原文。B 为 DeepSeek Flash（`deepseek-flash`），提供改写示范并参与复核和奖励评分。C 为 Qwen3.5-4B 基模。E 与 F 从同一份输出蒸馏权重分别做继续 SFT 和 DPO，G 从实验 100 的 E 权重开始做 GRPO。工作台的可选本地对照仍加载 V1，与网页实验的选择独立。
+- **小学词库**　11,677 个词形用于标黄和统计覆盖率，也参与 GRPO 的基础奖励及难词替换奖励。词库允许模型保留必要的词库外表达。第 9 句把“使者”改成“人”虽然覆盖率高，但角色信息丢失，语义不合格。代码见 `backend/primary_lex.py`、`backend/grpo_reward.py` 和 `backend/replace_reward.py`。
+- **本轮改动**　103 与 104 共用起始权重、100 条专项训练句、20 条验证句和 36 条固定测试句。104 在 Flash 的训练评分提示中增加 12 组正反示范，未另训奖励网络。另用 24 组盲测，漏判反例由 2 个降到 1 个，两版均未误拒正例。详见 `backend/semantic_pairs.py` 与 `backend/calibration.py`。
+- **报告口径**　104 可切换原评分与事实和简化评分。`backend/precision.py` 为 36 句列出关键事实和 53 个简化目标。严重语义错误不计综合分。合格句的词汇简单度由词库外负担和通俗表达命中各占一半。目标匹配依赖固定短语，可能漏掉其他合理说法。
+- **效果边界**　按同一规则复算，103 和 104 的 G 组都通过 31/36 句，命中 37/53 个简化目标。新闻 14/14，古文 2/2，古诗 15/20。只有一篇两句古文，5 个错误均来自《卖炭翁》。这次校准尚未提升主测试通过数。
+
+### 104 验收与复查
+
+在 GPU 主机的项目目录执行下列只读复查。需要该实验的 MySQL 数据、模型归档和已启动的网页服务。仓库不包含真实凭据、数据库和训练权重。
+
+```powershell
+.\.venv\Scripts\python -X utf8 -m unittest tests.test_calibration tests.test_cycle tests.test_focus tests.test_grpo_reward tests.test_precision tests.test_primary tests.test_process tests.test_quality tests.test_replacement tests.test_report_words tests.test_zh
+.\.qlora\Scripts\python -X utf8 -m unittest tests.test_grpo tests.test_dpo_loss
+.\.venv\Scripts\python -X utf8 -m tests.grpo_audit --semantic
+.\.venv\Scripts\python -X utf8 -c "from backend.db import Store; from tests.version_check import live; live(Store(), 'http://127.0.0.1:8785')"
+```
+
+提交前复核通过 51 项后端测试和 5 项训练测试。奖励审计复算 400 条训练及 40 条验证记录。正式网页只读检查通过版本切换、评分、筛选、窄屏和刷新。复用已保存的真实模型结果，本次提交前未重新训练或请求云模型。
+
+## 早期版本
+
 [100 同条件实验](http://127.0.0.1:8785/report?version=100) · [101 增加 GRPO](http://127.0.0.1:8785/report?version=101) · [原始对照](http://127.0.0.1:8785/report?version=original)
 
 ## 实验管理

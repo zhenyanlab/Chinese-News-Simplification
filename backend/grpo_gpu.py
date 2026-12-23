@@ -9,6 +9,7 @@ KL=0.025
 LR=5e-6
 SEED=314
 def destination(job):
+    if job.get('version')==104:return ROOT/'weights'/'grpo-104-semantic'
     if job.get('version')==103:return ROOT/'weights'/'grpo-103-focus'
     return ROOT/'weights'/('grpo-102-align' if job.get('version')==102 else 'grpo-101-pilot')
 
@@ -34,7 +35,7 @@ def run(job):
     parent=checksum(path)
     assert job['parent']['adapter_sha']==parent and job['parent']['prompt_sha']==sha(INSTRUCTION)
     pairs=job['pairs']
-    assert len(pairs)==120 and sha(pairs)==(job['training_sha'] if job.get('version')==103 else job['parent']['data_sha'])
+    assert len(pairs)==120 and sha(pairs)==(job['training_sha'] if job.get('version') in (103,104) else job['parent']['data_sha'])
     assert [x['split'] for x in pairs]==['valid']*20+['train']*100
     assert not {x['doc'] for x in pairs[:20]} & {x['doc'] for x in pairs[20:]}
     assert not {a[i] for a,i in CASES} & {s for x in pairs for s in x['lines']}

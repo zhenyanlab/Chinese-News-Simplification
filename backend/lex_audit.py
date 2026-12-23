@@ -33,6 +33,12 @@ def compare(db,groups,cfg,vs,lib,ask=None,confirm=None):
         c.commit()
     first=previous['models']['grpo']
     extra=('alignment_sha','reward_sha','replacement_bonus') if focus else ('data_sha',)
+    if 'calibration' in second:
+        extra=('data_sha','alignment_sha','replacement_bonus','epochs','revision')
+        if (baseline!=103 or first['reward_sha']!=sha(SYSTEM['grpo'])
+            or second['reward_sha']!=sha(SYSTEM['grpo_semantic'])
+            or first['focus']['corpus_sha']!=focus['corpus_sha']):
+            raise ValueError('校准对照条件错误')
     for field in ('parent_sha','prompt_sha','lr','seed','group','batch','train','valid','updates','beta','clip',*extra):
         if first[field]!=second[field]:raise ValueError('条件不一致 '+field)
     items=[]
@@ -95,7 +101,7 @@ def attach_pairs(db,groups,cfg,vs,lib):
 if __name__=='__main__':
     from .publish_grpo import prepare
     db=Store()
-    vs,cfg,_,groups,lib,_=prepare(db,103 if '--focus' in sys.argv else 102)
+    vs,cfg,_,groups,lib,_=prepare(db,104 if '--semantic' in sys.argv else 103 if '--focus' in sys.argv else 102)
     _,_,items,candidates,_=compare(db,groups,cfg,vs,lib,client(sys.stdin.readline().strip()))
     for i,((x,y),pairs) in enumerate(zip(items,candidates)):
         if pairs:print(i,i//2+1,'old' if i%2==0 else 'new',x['original'],y,pairs)
