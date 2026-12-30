@@ -127,8 +127,161 @@ def check(db,url):
         check_calibration(pg,None)
         with db.connect() as c,c.cursor() as q:
             assert [x['digest'] for x in catalog(q)]==[second,d3]
+        from backend.publish_h import build
+        build(db,101,105)
+        with db.connect() as c,c.cursor() as q:
+            ids=catalog(q)
+            assert [x['digest'] for x in ids[:2]]==[second,d3]
+            hc,hg=load(q,ids[2]['digest'])
+            assert all(g['rows'][:-1]==a['rows'] for g,a in zip(hg,six,strict=True))
+        pg.reload()
+        version.select_option('105')
+        check_h(pg,hg)
+        from backend.publish_h import build_news
+        build_news(db,101,106)
+        with db.connect() as c,c.cursor() as q:
+            updated=catalog(q)
+            assert updated[:3]==ids
+            nc,ng=load(q,updated[3]['digest'])
+            assert all(a['rows'][:-1]==g['rows'][:-1] for g,a in zip(ng,hg,strict=True))
+            assert all(g==a for g,a in zip(ng,hg,strict=True) if 'prior' not in g['rows'][-1])
+        pg.reload()
+        version.select_option('106')
+        check_news(pg,ng)
+        from backend.publish_i import build as publish_local
+        from backend.i_cache import pack,targets
+        plans=[targets(g['rows'][-1]['trace']) for g in ng]
+        for opts in [dict(offline=True),dict(ask=lambda items:[])]:
+            try:pack(db,plans,**opts)
+            except ValueError:pass
+            else:raise AssertionError('不完整的缓存未被拒绝')
+        def fake(items):
+            return [dict(sense='隔离测试',words={'何时':['什么时候'],'尚未':['还没'],'伐薪':['砍柴'],'养蚕':['养蜂']}.get(x['old'],[])) for x in items]
+        ig=publish_local(db,ask=fake)
+        assert len(pack(db,plans,offline=True))==len({r['key'] for plan in plans for r in plan})
+        assert all(dict(g,rows=g['rows'][:-1])==a for g,a in zip(ig,ng,strict=True))
+        with db.connect() as c,c.cursor() as q:
+            result=catalog(q)
+            assert result[:-1]==updated and load(q,result[-1]['digest'])[1]==ig
+        pg.reload()
+        version.select_option('107')
+        check_i(pg,ig)
+        from backend.publish_j import build as publish_j
+        def local_fixture(module,data):
+            if module=='j_verify':
+                return [[-2,-3] if x[-1]=='养蜂' else [1,2] for x in data]
+            assert module=='i_qwen'
+            assert all(x['primary'] or x['phrases'] for x in data['items'])
+            return fake(data['items'])
+        jg=publish_j(db,worker=local_fixture)
+        assert all(dict(g,rows=g['rows'][:-1])==a for g,a in zip(jg,ig,strict=True))
+        with db.connect() as c,c.cursor() as q:
+            ids_j=catalog(q)
+            assert ids_j[:-1]==result and load(q,ids_j[-1]['digest'])[1]==jg
+        pg.reload()
+        version.select_option('108')
+        check_j(pg,jg)
+        version.select_option('107')
+        expect(pg.locator('.rp-J')).to_have_count(0)
+        version.select_option('106')
+        expect(pg.locator('.rp-I')).to_have_count(0)
+        version.select_option('105')
+        expect(pg.locator('.rp-H .rp-hprev')).to_have_count(0)
+        version.select_option('101')
+        expect(pg.locator('.rp-content')).to_have_count(216)
+        expect(pg.locator('.rp-H')).to_have_count(0)
         b.close()
     print('PASS Chrome create, version overwrite, DB isolation, stale guard, prior snapshot')
+
+def check_j(pg,groups):
+    expect(pg.locator('.rp-jintro')).to_contain_text('生成前提供小学词表')
+    expect(pg.locator('.rp-J')).to_have_count(36)
+    expect(pg.locator('.rp-J .rp-total,.rp-J .rp-subscore')).to_have_count(0)
+    assert pg.locator('.rp-J .rp-content').all_text_contents()==[g['rows'][-1]['trace']['output'] for g in groups]
+    pg.fill('input[type=search]','J18')
+    pg.reload()
+    node=pg.locator('article .rp-J')
+    expect(node.locator('.rp-code')).to_have_text('J18')
+    node.locator('summary').click()
+    expect(node.locator('.rp-hpanel')).to_contain_text('还没有')
+    expect(node.locator('.rp-jprev')).to_contain_text(groups[17]['rows'][-1]['control']['trace']['output'])
+    for width in (320,390,720,1080):
+        pg.set_viewport_size(dict(width=width,height=960))
+        assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    node.screenshot(path=str(ROOT/'tmp/pdfs/j108-real.png'))
+    pg.fill('input[type=search]','J36')
+    expect(node.locator('.rp-code')).to_have_text('J36')
+    if not node.locator('details').evaluate('el=>el.open'):node.locator('summary').click()
+    expect(node.locator('.rp-jcheck').filter(has_text='养蜂')).to_contain_text('未通过')
+    expect(node.locator('.rp-content')).not_to_contain_text('养蜂')
+    pg.get_by_role('button',name='重置').click()
+    expect(pg.locator('.rp-J')).to_have_count(36)
+
+def check_i(pg,groups):
+    expect(pg.locator('.rp-iintro')).to_contain_text('本地 Qwen3.5-4B')
+    expect(pg.locator('.rp-I')).to_have_count(36)
+    expect(pg.locator('.rp-I .rp-total,.rp-I .rp-subscore')).to_have_count(0)
+    assert pg.locator('.rp-I .rp-content').all_text_contents()==[g['rows'][7]['trace']['output'] for g in groups]
+    pg.fill('input[type=search]','I18')
+    pg.reload()
+    node=pg.locator('article .rp-I')
+    expect(node.locator('.rp-code')).to_have_text('I18')
+    expect(node.locator('.rp-unjudged')).to_have_text('语义未评')
+    node.locator('summary').click()
+    for r in groups[17]['rows'][7]['trace']['steps']:
+        expect(node.locator('.rp-hpanel')).to_contain_text(r['sense'])
+        expect(node.locator('.rp-hpanel')).to_contain_text('、'.join(r['words']) or '无')
+    expect(node.locator('.rp-hpanel')).to_contain_text('补查 · 仅展示')
+    for width in (320,390,720,1080):
+        pg.set_viewport_size(dict(width=width,height=960))
+        assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    node.screenshot(path=str(ROOT/'tmp/pdfs/i107-real.png'))
+    pg.fill('input[type=search]','I36')
+    expect(node.locator('.rp-code')).to_have_text('I36')
+    expect(node.locator('.rp-content')).not_to_contain_text('养蜂')
+    pg.get_by_role('button',name='重置').click()
+    expect(pg.locator('.rp-I')).to_have_count(36)
+
+def check_news(pg,groups):
+    expect(pg.locator('.rp-newsintro')).to_contain_text('14 句新闻')
+    expect(pg.locator('.rp-H .rp-hprev')).to_have_count(14)
+    for g in groups:
+        r=g['rows'][6]
+        if 'prior' in r:
+            expect(pg.locator(f'article[data-id="{g["id"]}"] .rp-H .rp-hprev')).to_contain_text(r['prior']['output'])
+    pg.fill('input[type=search]','H18')
+    pg.reload()
+    h=pg.locator('article .rp-H')
+    expect(h.locator('.rp-code')).to_have_text('H18')
+    expect(h.locator('.rp-content')).to_have_text(groups[17]['rows'][6]['trace']['output'])
+    h.locator('summary').click()
+    expect(h.locator('.rp-hpanel')).to_contain_text('掩码分')
+    expect(h.locator('.rp-hpanel')).to_contain_text('N3')
+    for width in (320,390,720,1080):
+        pg.set_viewport_size(dict(width=width,height=960))
+        assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    h.screenshot(path=str(ROOT/'tmp/pdfs/h106-real.png'))
+    pg.get_by_role('button',name='重置').click()
+    expect(pg.locator('.rp-H .rp-hprev')).to_have_count(14)
+
+def check_h(pg,groups):
+    expect(pg.locator('.rp-H')).to_have_count(36)
+    expect(pg.locator('.rp-H .rp-total,.rp-H .rp-subscore')).to_have_count(0)
+    pg.fill('input[type=search]','H1')
+    pg.reload()
+    node=pg.locator('article .rp-H')
+    expect(node.locator('.rp-code')).to_have_text('H1')
+    expect(node.locator('.rp-content')).to_have_text(groups[0]['rows'][6]['trace']['output'])
+    expect(node.locator('.rp-unjudged')).to_have_text('语义未评')
+    node.locator('summary').click()
+    expect(node.locator('.rp-hpanel')).to_contain_text('伐薪')
+    expect(node.locator('.rp-hpanel')).to_contain_text('相似度')
+    for w in (320,390,720,1080):
+        pg.set_viewport_size(dict(width=w,height=960))
+        assert pg.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    node.screenshot(path=str(ROOT/'tmp/pdfs/h105-real.png'))
+    pg.get_by_role('button',name='重置').click()
+    expect(pg.locator('.rp-H')).to_have_count(36)
 
 def live(db,url):
     with db.connect() as c,c.cursor() as q:
@@ -148,14 +301,21 @@ def live(db,url):
                 expect(pg.locator('.rp-A .rp-targets')).to_have_count(0)
                 for g in groups:
                     for r in g['rows'][1:]:
+                        if r['code'] in ('H','I','J'):continue
                         key=r['code']+str(g['id'])
                         node=pg.locator(f'article[data-id="{g["id"]}"] .rp-{r["code"]}')
                         expect(node.locator('.rp-targets')).to_contain_text(rubric[key]['fact'])
-                assert pg.locator('.rp-total').all_text_contents()==[f"综合 {rubric[r['code']+str(g['id'])]['total']:.1f} 分" for g in groups for r in g['rows'][1:] if not rubric[r['code']+str(g['id'])]['failed']]
+                assert pg.locator('.rp-total').all_text_contents()==[f"综合 {rubric[r['code']+str(g['id'])]['total']:.1f} 分" for g in groups for r in g['rows'][1:] if r['code'] not in ('H','I','J') and not rubric[r['code']+str(g['id'])]['failed']]
                 pg.get_by_role('button',name='查看原评分').click()
                 expect(pg.locator('.rp-targets')).to_have_count(0)
             rows=[r for g in groups for r in g['rows']]
             expect(pg.locator('.rp-content')).to_have_count(len(rows))
+            if 'nlp_h' in snap[number][0]['models']:
+                check_h(pg,groups)
+                if snap[number][0]['models']['nlp_h'].get('engine')=='news':check_news(pg,groups)
+                if 'nlp_i' in snap[number][0]['models']:check_i(pg,groups)
+                if 'nlp_j' in snap[number][0]['models']:check_j(pg,groups)
+                pg.get_by_role('button',name='查看原评分').click()
             if 'grpo' in snap[number][0]['models']:
                 expect(pg.locator('.rp-G .rp-label')).to_have_count(36)
                 expect(pg.locator('.rp-G .rp-label').first).to_contain_text('SFT + GRPO')
@@ -175,16 +335,17 @@ def live(db,url):
             focus=snap[number][0]['models']['grpo'].get('focus')
             if focus:
                 expect(pg.locator('.rp-corpus')).to_contain_text(f"覆盖 {focus['unique']} 个不同难词")
-                expect(pg.locator('.rp-replacement')).to_contain_text(f"版本 {focus['baseline']} → 本次实验")
+                target='原 G 组（沿用）' if 'nlp_h' in snap[number][0]['models'] else '本次实验'
+                expect(pg.locator('.rp-replacement')).to_contain_text(f"版本 {focus['baseline']} → {target}")
                 expect(pg.locator('.rp-G .rp-label').first).to_contain_text('专项语料')
             else:expect(pg.locator('.rp-corpus')).to_have_count(0)
             old,new=audit['results']
             expect(pg.locator('.rp-replacement')).to_contain_text(f"有效替换 {old['swaps']} → {new['swaps']} 处")
             expect(pg.locator('.rp-swaps')).to_have_count(len(groups))
             for g,node in zip(groups,pg.locator('.rp-swaps').all(),strict=True):
-                for src,dst in g['rows'][-1]['replacements']:
+                for src,dst in next(r for r in g['rows'] if r['code']=='G')['replacements']:
                     expect(node).to_contain_text(src+' → '+dst)
-            example=next((g for g in groups if g['rows'][-1]['replacements']),groups[0])
+            example=next((g for g in groups if next(r for r in g['rows'] if r['code']=='G')['replacements']),groups[0])
             pg.fill('input[type=search]','G'+str(example['id']))
             pg.reload()
             expect(pg.locator('article')).to_have_count(1)

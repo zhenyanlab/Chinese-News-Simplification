@@ -23,7 +23,7 @@ class Request(Input):
 class Review(BaseModel):
     version:int=Field(ge=0)
     verdict:Literal['accepted','rejected','pending']
-def create(store,ask,generate=predict):
+def create(store,ask,generate=predict,word_options=None):
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','testserver'])
     locks=[threading.Lock() for _ in range(32)]
@@ -39,9 +39,12 @@ def create(store,ask,generate=predict):
     @app.exception_handler(RequestValidationError)
     async def invalid(req,exc):return JSONResponse({'detail':'请输入有效中文新闻与专名。'},422)
     @app.get('/')
+    @app.get('/words')
     @app.get('/report')
     def page():return FileResponse(ROOT/'frontend'/'index.html')
     reports.routes(app,store)
+    from .demand import routes as word_routes
+    word_routes(app,store,**(word_options or {}))
     @app.get('/report.css')
     def report_css():return FileResponse(ROOT/'frontend'/'report.css')
     @app.get('/app.js')
@@ -57,6 +60,7 @@ def create(store,ask,generate=predict):
     def history():return store.history()
     @app.post('/api/news')
     def run(data:Request):
+        if ask is None:raise HTTPException(503,'当前服务仅启用本地查词，请访问 /words')
         scan(data)
         signature=hashlib.sha256(data.model_dump_json(exclude={'id'} if data.compare else {'id','compare'}).encode()).hexdigest()
         with locks[int(data.id[:2],16)%len(locks)]:
@@ -81,11 +85,15 @@ if __name__=='__main__':
     s=Store()
     tunnel='--tunnel' in sys.argv
     supplied=sys.stdin.readline().strip() if tunnel else ''
-    key=dotenv_values(s.env).get('DEEPSEEK_API_KEY') or supplied or ('' if tunnel else sys.stdin.readline().strip())
-    ask=client(key)
-    with s.server():
+    local='--words' in sys.argv
+    ask=None if local else client(dotenv_values(s.env).get('DEEPSEEK_API_KEY') or supplied or ('' if tunnel else sys.stdin.readline().strip()))
+    if local:
+        from .demand import instance
+        context=instance(s)
+    else:context=s.server()
+    with context:
         reports.schema(s)
-        server=uvicorn.Server(uvicorn.Config(create(s,ask),host='127.0.0.1',port=8785,access_log=False))
+        server=uvicorn.Server(uvicorn.Config(create(s,ask),host='127.0.0.1',port=8786 if local else 8785,access_log=False))
         if tunnel:
             def watch():
                 sys.stdin.readline()

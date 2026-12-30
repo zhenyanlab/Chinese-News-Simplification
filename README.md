@@ -1,5 +1,164 @@
 # 中文简化 · 实验版本
 
+## 110 版 · 同一批 100 句，10 种方案
+
+[完整对照](http://127.0.0.1:8786/report?version=110) · [微调对比](http://127.0.0.1:8786/report?version=110&arms=EFG) · [词汇方案](http://127.0.0.1:8786/report?version=110&arms=DHIJK) · [第 49 句](http://127.0.0.1:8786/report?version=110&q=K49)
+
+查词页的逐句报告链接打开 110 版。勾选要显示的方案，可按题材、篇目、编号和不合格情况筛选。汇总表始终对同一批筛选出的原句计算所有方案。选择“只看不合格”时，选中的方案只要有一种不合格就保留整组对照。A 原文不打分。
+
+* B 用 DeepSeek Flash 逐篇理解、改写和自检，保留自检提示。C 是 Qwen3.5-4B 原始基模。E、F、G 分别载入 108 版的继续 SFT、DPO、GRPO 适配器，并核对 SHA-256。四组共用上下句和同一提示，独立贪心解码。
+* H 是传统 NLP + BERT + 规则。I 由本地 Qwen 生成候选，J 对有提示的词位增加小学词表参考，用本地 8B 双向复核候选。这三组按 100 句重新运行，复用相同输入的候选缓存，关闭中文词网。与历史版资源有差异。D 和 K 逐字沿用 109 版的人工词典与按需补词结果。
+* 1000 条输出按同一套规则评分。DeepSeek Flash 按文本评审，复用已评过的相同输入，B 和评审模型同源，结果可能存在偏差。已确认的语义错误按原句和输出复核，页面保留初评变动。语义不合格不计综合分，目标命中计零，目标分母不变。目标仅做字面匹配，可能漏掉合理表达。综合分只对合格句求均值，需结合不合格数和原文未改数解读。未逐条人工核验。
+
+在 GPU 机上按顺序用项目虚拟环境执行以下模块。使用现有 MySQL 和原模型环境，教师和评审入口只通过标准输入接收后端密钥。
+
+1. `python -m backend.compare_run`、`python -m backend.compare_teacher`、`python -m backend.compare_nlp`、`python -m backend.compare_score` 运行和缓存推理、评审。仅教师和评分需要 DeepSeek 凭据。更换输入、词表、权重或算法时应同步更换缓存标识。
+2. `python -m tests.compare_e2e` 在隔离 MySQL 重放真实结果，校验错位、缺行、改写篡改、错误分数、重复发布、数据库重启和版本隔离。Chrome 核对 1100 行、1000 条评分、10 组汇总、筛选、刷新、移动端宽度、C21/E21、K49 和句法详情。
+3. `python -m backend.publish_compare` 校验来源和评分后事务发布。110 版初次发布摘要为 `15c6c374685f5da1930670ed850a889387296c999a566798e473b6ed1b7500b2`。已发布的 108、109 版各自保留。再次运行相同结果不增加代次，禁止无条件覆盖不同结果。
+
+## 109 版 · 按需查词评测
+
+[全部 100 句](http://127.0.0.1:8786/report?version=109) · [新增 64 句](http://127.0.0.1:8786/report?version=109&scope=新增) · [复核提示](http://127.0.0.1:8786/report?version=109&scope=复核) · [108 版原报告](http://127.0.0.1:8786/report?version=108)
+
+前 36 句保留 108 版原文和顺序。第 37–100 句新增 32 句模拟新闻、16 句古文和 16 句古诗。全量共 46 句新闻、18 句古文、36 句古诗。清单与参考表达在 `backend/eval_cases.py` 中，发布前核对规范化原句，检查新增项是否与已登记训练和验证原句相同。此检查不能排除近义改写或基模预训练见过的名篇。
+
+A 为原文。D 只从人工词典选词。K 在 D 无可用候选时用 GPU 上的 Qwen3.5-4B 补词。两组共用分词、规则、小学词表及 BERT 排序，均不查中文词网。逐词取首选回填，不重新训练或调用原有整句模型。49 句触发补词。149 个预设目标的字面命中由 43 个增至 54 个，逐句平均小学词库覆盖率从 64.92% 提至 69.28%。这些指标无法证明语义正确。18 句带复核提示，保留实际输出和原始统计，未标注也可能有错。
+
+在 GPU 机项目根目录、MySQL 服务已启动时，用项目虚拟环境执行以下命令。
+
+1. `python -m backend.eval_run` 运行评测，独立缓存存入 MySQL。更换模型、词表或排序规则后先更新评测缓存标识 EDITION。
+2. `python -m tests.eval_e2e` 用隔离 MySQL 重放，检查拒绝缺项和乱序、重复发布、重启读取、300 行正文、题材筛选、K49 复核提示、刷新、移动端宽度和跨版切换。
+3. `python -m backend.publish_eval` 发布 109 版。相同快照重复执行保持代次不变。初次发布摘要为 `2ae3a06b6d6d034d47a009d909f6fd90950619c3179cdf10099e4c950d62d653`。
+4. `python -c "from backend.db import Store; from tests.version_check import live; live(Store(),'http://127.0.0.1:8786')"` 对运行中的各版本逐行核对 MySQL 和网页，检查旧版评分、筛选保留和刷新。
+
+## 按需查词
+
+[打开查词页](http://127.0.0.1:8786/words)。在项目目录执行 `.\start-words.ps1` 会通过 SSH 启动远端本地模型服务并打开网页。保留启动窗口，按 Ctrl+C 结束。这个入口不需要 DeepSeek 密钥。服务运行期间，原有逐句报告也可在同端口查看。
+
+输入原句，选中目标词或让 LTP 自动找词。程序保护引文、专名和数字，优先使用人工词典，按小学词表、规则及 BERT 相似度筛选。有候选可用就返回。否则只查同一原句、词位、词性、题材和算法配置的 MySQL 记录。未命中时才将缺词合为一次请求，使用 GPU 上的 Qwen3.5-4B 和 BERT 提取的小学词表提示生成候选。按需入口不查中文词网，不读取批量试验候选，也不启动 8B 复核。仅提供放回原句的预览，相似度不能证明同义。
+
+React 使用 POST /api/words 和 GET /api/words/{id}。MySQL 表 live_syn_cache 保存缺词查询结果，live_syn_result 保存完整查词记录。模型或校验出错不提交。GPU 与分词进程空闲约三分钟后释放，首次加载会比连续查词慢。原有 H、I、J 历史实验保留各自流程。
+
+在 GPU 项目根目录用 .venv 运行 `python -X utf8 -m unittest tests.test_demand tests.test_j tests.test_i tests.test_h_news tests.test_nlp_h tests.test_precision tests.test_report_words tests.test_quality`，35 项通过。路由测试使用模型替身，覆盖同句合并、跳过词网、受保护词、上下文隔离、并发查词和失败重试。正式服务启动后，`python -X utf8 -m tests.words_e2e` 从正式库只读小学词表，使用独立测试数据库，在真实 Chrome、FastAPI、LTP、BERT 和 Qwen 上验证“前往”走词典、“修缮”首次生成、重复查询命中缓存、移动布局、刷新和数据库重启。三次查词的生成模型调用数分别为 0、1、0。截图保存在 GPU 主机 tmp/pdfs/demand.png。
+
+## 实验 108 · 生成前给 Qwen 小学词表
+
+[逐句报告](http://127.0.0.1:8786/report?version=108) · [J19 的数量表达](http://127.0.0.1:8786/report?version=108&q=J19) · [J36 的错误候选](http://127.0.0.1:8786/report?version=108&q=J36)
+
+以 107 为只读基线，沿用 36 句、73 个词位及原有 A 至 I 各行。先从人工词典取参考表达，无条目时按词性查中文开放词网。与 11,677 条小学词表比对，将整词和可完全用表内词拼出的短语分开交给本地 Qwen3.5-4B。提示允许提出表外说法或放弃。39 个词位匹配到提示，另外 34 个沿用 I 的候选。未给词表的分支复用 107 的同一模型原始生成，两边提示文本和批次组成有差异。
+
+两边都合并人工词典、词网和 4B 建议，再用本地 Qwen3-8B 在原句里交换词对顺序，要求两次同义选项的输出分值均高于不同义选项。两次判断共享模型，不能当作两份独立证据。新闻中原有受保护的事件词保持不变，补查名词需要词网支持。新闻中仅有词网支持的候选也需满足掩码命中和 0.89 相似度。两边执行相同的规则检查、BERT 排序、词频和小学词库筛选、句法改写。只在输出后用测试卡做字面匹配。
+
+| 指标 | 未提供词表 | 提供词表 |
+|---|---:|---:|
+| 39 个词位的 4B 候选总数 | 82 | 43 |
+| 整词收录 | 50 | 31 |
+| 可完全用表内词组成，含整词收录 | 67 / 82 | 41 / 43 |
+| 至少一个表内可组成的 4B 候选通过 8B 判别 | 32 / 39 | 31 / 39 |
+| 全部 36 句平均小学词覆盖率 | 70.47% | 70.20% |
+| 全部预设目标命中 | 23 / 53 | 23 / 53 |
+| 新闻 14 句平均小学词覆盖率 | 82.21% | 81.52% |
+| 新闻预设目标命中 | 12 / 19 | 12 / 19 |
+
+生成前给参考词使候选更集中，36 句中的 6 句发生变化。H 组全部目标命中 29 / 53，I 组 15 / 53，J 组 23 / 53。H 有针对此批句子的人工规则。预设目标只认示例表达，词表能拼出一个词也不能说明读者理解了它。整组语义和真实读者理解均未独立评分。
+
+初试用 BERT 检索近邻时出现“老者 → 老鼠”，正式版去掉了近邻提示。用整句蕴含判断时会错放“复工”，过严的判别提示又误删“伐薪 → 砍柴”。正式版改用带正反例的词对判断。它能拒绝“养蚕 → 养蜂”和“运营 → 复工”，也会错放“科学馆 → 科技馆”，由新增名词规则拦截。测试集已用于调试，结果只反映这批样本。
+
+### 复现和验收
+
+在 cs5478 的项目根目录使用现有 107 快照、MySQL 实例、.venv、.venv-h、.qlora 和本地权重。生产实验不需要外部模型 API。MySQL 表 j_local_cache 按模型、输入和提示摘要隔离缓存。以下命令使用 .venv 的 Python。
+
+```powershell
+python -X utf8 -m backend.publish_j --preview
+python -X utf8 -m backend.publish_j
+python -X utf8 -m tests.j_pairs
+python -X utf8 -m unittest tests.test_j tests.test_i tests.test_h_news tests.test_nlp_h tests.test_precision tests.test_report_words tests.test_quality
+python -X utf8 -m tests.report_e2e
+```
+
+正式快照 108 第 2 代摘要为 f3c05ee66db3d9bb989df0c3dfe735b7571ee123c8d0ff119974dfe27988f5ed。正式 GPU 用本地 4B 和 8B，单独设计的 12 对同义例和 12 对反例均通过。31 项单元和回归测试通过。隔离 MySQL 的 tests.report_e2e 使用模拟 4B 与 8B、真实 BERT，最初发现纯词网候选可能缺少掩码支持。改在排序前检查，重跑完整测试通过，正式指标不变。正式 Chrome 只读 tests.version_check.live 核对版本切换、搜索、刷新、移动布局与 MySQL 回读。示例截图见 [J19](tmp/pdfs/j108-guided.png)。
+
+## 实验 107 · 本地 Qwen 提供候选，BERT 和规则选择
+
+[逐句报告](http://127.0.0.1:8785/report?version=107) · [查看 I18](http://127.0.0.1:8785/report?version=107&q=I18)
+
+I 组通过 SSH 在 cs5478 的 RTX 5070 上运行。先按 106 准备模型与词表，再使用项目 .qlora 环境和 weights/Qwen3.5-4B 本地原始权重。使用 NF4 量化、贪心解码、关闭思考，不挂载 LoRA。每个词位仅输入原句、位置、题材、词性和目标词，不提供其他行的答案。生成失败时不回退到外部 API。试验初期有 8 次 Flash 请求，旧候选与本地缓存表隔离，未用于 107 的 I 行。B 等原有组沿用 106 的快照。
+
+```powershell
+.\run-i.ps1 -WarmOnly
+.\run-i.ps1 -Offline
+.\run-i.ps1 -Text "何时恢复运营，尚未确定。" -Details
+```
+
+默认查 MySQL 表 i_qwen_candidate，以模型修订、提示词和词位上下文区分缓存。只对未命中项调用本地模型。-Offline 禁止重新生成候选，仍会运行本地 BERT。文本模式按新闻处理，不发布版本。批量模式依赖 106 的 36 组数据，默认追加 I 到独立版本 107。可指定 -Version 另存，覆盖变更须提供 -ReplaceGeneration 和当前代数。
+
+程序保留 H 的词位、LTP 分析、BERT 排序和句法规则。40 个共有词位收到 83 个候选，经过额外的指代、时间、否定等检查后参与排序。33 个补查词位的 69 个候选仅展示，以免生造无关表达。共实际替换 30 处。网页可展开查看候选、模型给出的词义、排除原因、相似度与最终句式。
+
+| 相同输入 | H 平均小学词覆盖率 | I 平均小学词覆盖率 | H → I 词库外词次 | H → I 预设目标命中 |
+|---|---:|---:|---:|---:|
+| 新闻 14 句 | 82.64% | 81.34% | 22 → 23 | 16 → 8 / 19 |
+| 全部 36 句 | 71.14% | 68.39% | 73 → 78 | 29 → 15 / 53 |
+
+按 backend.precision.card 的示例词做字面匹配，目标表达须出现在输出且未出现在原句，多字原词须已消失。该统计会漏掉其他可接受表达。未复核整组语义，规则曾针对本组样例调整，不能据此推断新数据上的表现。
+
+验收记录覆盖 26 项单元及回归测试（tests.test_i、tests.test_h_news、tests.test_nlp_h、tests.test_precision、tests.test_report_words、tests.test_quality），tests.report_e2e 使用隔离 MySQL 和模拟候选验证缓存缺失、数据不完整、版本创建与切换、刷新及布局。正式环境使用真实本地 Qwen 生成 73 个词位，离线重读 73 项命中。tests.version_check.live 验证 Chrome、FastAPI、MySQL 快照回读和移动端布局，截图在 GPU 主机 tmp/pdfs/i107-real.png。正式 107 第一代摘要为 887d43ececd8d2feee14668d1d5739372ad4cfab17b5b1a49a17cc02f66d6a81。
+
+## 实验 106 · 只改进 H 组新闻
+
+[看 H18 两版对照](http://127.0.0.1:8785/report?version=106&q=H18) · [查看整份报告](http://127.0.0.1:8785/report?version=106)
+
+在 GPU 主机安装下文的 H 组依赖后，用 `.\.venv\Scripts\python -X utf8 -m backend.h_wordnet` 获取 [Chinese Open Wordnet](https://github.com/omwn/omw-data/tree/406bf83b3c507a3d1f26e88252d5d66893fd36bf/wns/cow)（Francis Bond、Shan Wang）。程序核对摘要，在 weights/nlp/cow 保留原始数据库和 LICENSE。前端更新后执行 `npm --prefix frontend run build`。运行时只读本地权重、词网和项目 MySQL。
+
+```powershell
+.\run-h.ps1 -News -Text '若明天下雨，比赛将取消。' -Details
+.\run-h.ps1 -News
+```
+
+文本模式处理自选新闻。批量模式要求有 105 快照，以 104 为共同来源，默认发布到 106。新闻的篇目由固定测试集的题材清单筛选，算法只接收原文与小学词表。保留其余 22 句 H 结果和全部原模型配置、正文、评分。若需另存可以使用空闲的 `-Version` 编号。没有 `-News` 时仍运行原来的 H 程序。
+
+- `backend/h_news.py` 先匹配短语及词性，保护引文、数量和实体，按搭配检查范围、否定和条件。只允许明确保留否定的词组转换。数量前移、说明原因、条件、时间、办理要求和人数比较有各自的句法条件。
+- `backend/news_bert.py` 生成单字和双字掩码建议，双字用首字约束次字。词网自动扩展需要词性一致、BERT 预测命中、更高词频、小学词覆盖和相似度至少 0.89。人工词典中的候选也按语境评分，最低相似度 0.56。候选排序使用上下文相似度、平均对数概率、词频、词库内外变化和长度。生成后重放规则并核对数字和保护内容。所有掩码分都只表示语言模型预测，不能代替语义正确性。
+- H 行显示 105 旧句与本次结果。阅读难度只提供词库覆盖、差异度和替换记录。报告使用的 14 句新闻已在开发时查看，不能用作独立泛化证据。语义未评分，不能将 H 的保留原句或未标红理解为通过。
+
+### 106 回归
+
+用项目 .venv 运行 `python -X utf8 -m unittest tests.test_h_news tests.test_nlp_h tests.test_precision tests.test_report_words tests.test_quality`（词频在两项规则单测中使用固定值）、`python -X utf8 -m tests.test_h_news --real`（16 句额外新闻，真实 LTP、词频和 GPU BERT）和 `python -X utf8 -m tests.report_e2e`（隔离 MySQL，先前的 G 行用模拟数据，H 行真实推理）。正式服务用下文的 tests.version_check.live 只读复核。以上测试都不会请求生成式模型。
+
+实测记录（106 首次发布，摘要 649189674463e126ff9ca2fbd0a65b271f6095707e3ef48c9a8f2a87148c1fec）。22 项单元测试、16 句模型回归、隔离库网页流程及正式服务七个版本的只读浏览器复核通过。对比 105，14 句新闻逐句平均词库覆盖率从 80.54% 到 82.64%，词库外词次从 25 到 22，句法调整从 0 到 9 句。按 precision.card 的固定短语在输出中做字面检查，19 项中匹配数从 12 到 16，不含语义评判。词网产生 4 个额外候选，最终均未采用。不能将提升单独归因于词网或 BERT。原有 216 行和非新闻的 22 行 H 数据与 105 一致。
+
+## 实验 105 · 独立 H 组
+
+[打开 H1](http://127.0.0.1:8785/report?version=105&q=H1) · [全部 36 句](http://127.0.0.1:8785/report?version=105)
+
+在已连接工作台服务的项目目录运行下列 PowerShell 命令。脚本通过 SSH 在 cs5478 上计算。新稿通过标准输入传输，只有批量发布模式写入实验记录。
+
+```powershell
+.\run-h.ps1 -Text '校方尚未决定是否在下周购置新设备。若明天有雨，活动可能改为线上举行。'
+.\run-h.ps1 -Text '小区将增设座椅。' -Details
+.\run-h.ps1
+```
+
+默认从 104 的 MySQL 快照提取 A 行，由程序生成 H1 至 H36。A 至 G、训练数据和已有评分逐项保留。重复发布同一快照不增加代数。若算法变化，使用空闲的 `-Version` 创建新版本，或显式传入 `-ReplaceGeneration` 和目标当前代数更新同一 H 实验。来源版本及其他实验不能被覆盖。运行时需启动项目的 MySQL 服务。文本模式每次最多 100 句，单句最多 400 字符。
+
+1. `backend/nlp_h.py` 用 LTP 分词、词性、实体和依存关系，按词界从人工编写的 76 个词及短语中匹配候选。保护实体、数量和部分限定词。词典覆盖有限，开发时已查看固定测试集，结果不代表独立泛化能力。
+2. `backend/h_bert.py` 在 GPU 上对原句和单处替换句编码，按字符位置取词段均值向量，计算余弦相似度。低于 0.50 的候选淘汰，其他候选结合词频差与小学词形组合情况排序。这只是上下文相似度，不能证明同义。
+3. S1 尝试前移句尾地点，S2 尝试拆分有独立主谓关系的分句，S0 保留句式。先在原句上确定词段，再执行合并和语序调整。现代汉语分析器处理古文可能误判。
+4. `backend/publish_h.py` 重放检查、复核数字及保护词，计算覆盖率和差异度，再按版本发布。候选、分数、词性、依存关系和规则写入同一份 MySQL 实验快照。未评语义的 H 行不参与综合分及不合格统计。H 不读取其他模型答案或事实卡来生成改写，也不请求生成式模型。
+
+### 远端安装和验收
+
+现有 .venv 负责数据库和发布，.qlora 仅提供 PyTorch、CUDA、Transformers 及 safetensors 运行库。单独安装 LTP 的环境，避免更改大模型依赖。以下为首次安装命令。
+
+```powershell
+uv venv --python 3.11 .venv-h
+uv pip install --python .venv-h torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv-h ltp==4.2.14 transformers==4.49.0 huggingface-hub==0.29.3 wordfreq==3.1.1 jieba==0.42.1 setuptools==75.8.2
+.\.venv\Scripts\python -X utf8 -m backend.fetch_nlp
+npm --prefix frontend run build
+```
+
+在 cs5478 复查可运行 `.\.venv\Scripts\python -X utf8 -m unittest tests.test_nlp_h tests.test_precision tests.test_report_words tests.test_quality` 与 `.\.venv\Scripts\python -X utf8 -m tests.report_e2e`。后者在临时测试 MySQL 中使用模拟 G 数据和真实 LTP、中文 BERT，检查 H 行、筛选、详情、刷新、窄屏、旧版本隔离及错误处理。正式网页按下文的 tests.version_check.live 复查。首次发布 105 生成 36 行，忽略标点有 23 句变化，38 处词汇替换，3 句应用语序或拆句规则。
+
 ## 实验 104 · 语义评分校准与逐句复核
 
 [104 逐句报告](http://127.0.0.1:8785/report?version=104) · [103 对照](http://127.0.0.1:8785/report?version=103)（需先启动服务）

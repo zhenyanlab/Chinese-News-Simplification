@@ -1,4 +1,12 @@
 *{box-sizing:border-box}
+.wd-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.wd-row input{flex:1 1 150px;min-width:0;margin:0}
+.wd h2{margin:0 0 8px;font-size:20px}
+.wd-stats{color:#305469;font-size:15px}
+.wd-choice{background:#f4f8f6;border-left:3px solid #498b79;padding:12px 16px;margin:12px 0;overflow-wrap:anywhere}
+.wd-choice strong{color:#00685e}
+.wd-choice mark{background:#ffec95}
+.wd details{padding:8px 12px;font-size:14px;margin:12px 0 0}
 :root{font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#182e39;background:#f4f6f6;line-height:1.7}
 body{margin:0}
 main{max-width:900px;margin:auto;padding:32px 20px 60px}

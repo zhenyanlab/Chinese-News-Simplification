@@ -43,7 +43,8 @@ def load(q,digest):
     config=json.loads(row[0])
     q.execute("SELECT payload FROM experiment_item WHERE run_sha=%s AND kind='test' ORDER BY seq",(digest,))
     groups=[json.loads(r[0]) for r in q.fetchall()]
-    if len(groups)!=36 or signature([config,groups])!=digest:raise ValueError('实验结果不完整')
+    size=100 if config.get('demand_report',{}).get('layout')=='demand100' or config.get('comparison',{}).get('layout')=='all100' else 36
+    if len(groups)!=size or signature([config,groups])!=digest:raise ValueError('实验结果不完整')
     return config,groups
 
 def publish(db,version,config,pairs,groups,expected=None):
@@ -55,24 +56,66 @@ def publish(db,version,config,pairs,groups,expected=None):
         model=config['models']['grpo']
         if model['parent_sha']!=config['models']['sft']['adapter_sha'] or model['data_sha']!=config['data_sha']:
             raise ValueError('GRPO 起点或样本不一致')
+    j_model=config['models'].get('nlp_j')
+    i_model=config['models'].get('nlp_i')
+    h_model=config['models'].get('nlp_h')
+    if h_model is not None:
+        if 'grpo' not in config['models']:raise ValueError('H 缺少对照组')
+        codes+='H'
+        if any(len(g['rows'])<len(codes) for g in groups) or signature([g['rows'][len(codes)-1] for g in groups])!=h_model['rows_sha']:
+            raise ValueError('H 输出摘要不一致')
+    if i_model is not None:
+        codes+='I'
+        if h_model is None or version<107 or any(len(g['rows'])<8 for g in groups) or signature([g['rows'][7] for g in groups])!=i_model['rows_sha']:
+            raise ValueError('I 对照或摘要不符')
+    if j_model is not None:
+        codes+='J'
+        if i_model is None or version<108 or signature([g['rows'][-1] for g in groups])!=j_model['rows_sha']:
+            raise ValueError('J 对照或摘要不符')
     for i,g in enumerate(groups,1):
         if g['id']!=i or ''.join(r['code'] for r in g['rows'])!=codes:raise ValueError('错位或缺行')
         for r in g['rows'][1:]:
-            if not r.get('metrics') or not r.get('review'):raise ValueError('评分不完整')
+            if r['code'] in ('H','I','J'):
+                from .publish_h import verify_trace,text
+                if not r.get('metrics') or not r.get('trace') or r.get('review') or r['trace']['output']!=text(r):
+                    raise ValueError('H 记录不完整')
+                verify_trace(text(g['rows'][0]),r['trace'])
+            elif not r.get('metrics') or not r.get('review'):raise ValueError('评分不完整')
     digest=signature([config,groups])
     with db.connect() as c,c.cursor() as q:
-        q.execute('SELECT digest FROM experiment_run WHERE digest=%s FOR UPDATE',(digest,))
-        if not q.fetchone():
-            q.execute('INSERT INTO experiment_run(digest,config) VALUES(%s,%s)',(digest,json.dumps(config,ensure_ascii=False)))
-            for kind,data in [('sample',pairs),('test',groups)]:
-                q.executemany('INSERT INTO experiment_item VALUES(%s,%s,%s,%s)',
-                    [(digest,kind,i,json.dumps(x,ensure_ascii=False)) for i,x in enumerate(data,1)])
-        if load(q,digest)!=(config,groups):raise ValueError('写入结果不一致')
-        q.execute("SELECT payload FROM experiment_item WHERE run_sha=%s AND kind='sample' ORDER BY seq",(digest,))
-        if [json.loads(r[0]) for r in q.fetchall()]!=pairs:raise ValueError('样本写入不一致')
-        n=advance(q,version,digest,expected=expected)
+        if j_model is not None:
+            from .publish_j import verify_j
+            verify_j(q,version,config,groups)
+        elif i_model is not None:
+            from .publish_i import verify_i
+            verify_i(q,version,config,groups)
+            q.execute('SELECT run_sha FROM experiment_version WHERE version=%s FOR UPDATE',(version,))
+            target=q.fetchone()
+            if target and 'nlp_j' in load(q,target[0])[0]['models']:raise ValueError('不可用 I 覆盖 J 实验')
+        elif h_model is not None:
+            if h_model.get('engine')=='news':
+                from .publish_h import verify_news
+                verify_news(q,h_model,groups)
+            old,original=load(q,h_model['base_digest'])
+            if old!=dict(config,models={k:v for k,v in config['models'].items() if k!='nlp_h'}) or original!=[dict(g,rows=g['rows'][:-1]) for g in groups]:
+                raise ValueError('H 实验不允许修改既有模型配置和输出')
+        n=store_snapshot(q,version,digest,config,pairs,groups,expected)
         c.commit()
     return digest,n
+
+def store_snapshot(q,version,digest,config,pairs,groups,expected):
+    q.execute('SELECT digest FROM experiment_run WHERE digest=%s FOR UPDATE',(digest,))
+    if not q.fetchone():
+        q.execute('INSERT INTO experiment_run(digest,config) VALUES(%s,%s)',(digest,json.dumps(config,ensure_ascii=False)))
+        for kind,data in [('sample',pairs),('test',groups)]:
+            if not data:continue
+            q.executemany('INSERT INTO experiment_item VALUES(%s,%s,%s,%s)',
+                [(digest,kind,i,json.dumps(x,ensure_ascii=False)) for i,x in enumerate(data,1)])
+    if load(q,digest)!=(config,groups):raise ValueError('写入结果不一致')
+    q.execute("SELECT payload FROM experiment_item WHERE run_sha=%s AND kind='sample' ORDER BY seq",(digest,))
+    if [json.loads(r[0]) for r in q.fetchall()]!=pairs:raise ValueError('样本写入不一致')
+    n=advance(q,version,digest,expected=expected)
+    return n
 
 class Copy(BaseModel):
     model_config=ConfigDict(extra='forbid',strict=True)

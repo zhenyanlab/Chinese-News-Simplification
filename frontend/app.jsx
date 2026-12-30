@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {Report} from './report'
+import {Words} from './words'
 const verdict={pending:'待复核',accepted:'人工通过',rejected:'退回'}
 const example='小明表示，目前还没有收到学校的通知。'
 async function api(path,body,method='POST'){
@@ -71,6 +72,7 @@ function App(){
  return <main>
  <nav>
    <strong>中文新闻简化</strong>
+   <a href="/words">按需查词</a>
    <a className="report-link" href="/report" target="_blank" rel="noopener">逐句测试报告 ↗</a>
    <select aria-label="最近记录" value={row?.id||''} disabled={!!busy} onChange={e=>select(rows.find(r=>r.id===e.target.value))}>
      <option disabled value="">最近记录</option>
@@ -94,4 +96,4 @@ function App(){
  {row&&<Result row={row} review={v=>run('复核',v)} busy={!!busy}/>}
  </main>
 }
-createRoot(document.getElementById('app')).render(location.pathname==='/report'?<Report/>:<App/>)
+createRoot(document.getElementById('app')).render(location.pathname==='/report'?<Report/>:location.pathname==='/words'?<Words/>:<App/>)

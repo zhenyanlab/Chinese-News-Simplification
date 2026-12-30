@@ -274,4 +274,4 @@ if __name__=='__main__':
         with db.server():
             from backend.experiments import catalog
             with db.connect() as c,c.cursor() as q:
-                assert [r['version'] for r in catalog(q)]==[100,101]
+                assert [r['version'] for r in catalog(q)]==[100,101,105,106,107,108]
